@@ -1,0 +1,111 @@
+name: "Setup Maraca (Rattle + AnTT)"
+description: "Install maraca + Rattle + AnTT with zero external dependencies, cache toolchains, and optionally run `maraca shake` and `maraca audit`."
+branding:
+  icon: "check-circle"
+  color: "green"
+
+inputs:
+  rattle-version:
+    description: "Rattle toolchain version to install (e.g. 0.1.0)"
+    required: false
+    default: "0.1.0"
+  install-toolchain:
+    description: "Whether to download the prebuilt Rattle + AnTT toolchain (set false if supplying MARACA_RATTLE_DIR)"
+    required: false
+    default: "true"
+  cache:
+    description: "Cache ~/.maraca (toolchains + downloaded dependencies) across runs"
+    required: false
+    default: "true"
+  working-directory:
+    description: "Project or workspace directory"
+    required: false
+    default: "."
+  run-shake:
+    description: "Run `maraca shake --brief` automatically after setup"
+    required: false
+    default: "false"
+  run-audit:
+    description: "Run `maraca audit` automatically after setup"
+    required: false
+    default: "false"
+  audit-level:
+    description: "Optional override for `maraca audit --level` (strict, full_functional, used_functional, proved, permissive)"
+    required: false
+    default: ""
+  audit-online:
+    description: "Pass `--online` to `maraca audit` to verify lockfile provenance against maraca.dev"
+    required: false
+    default: "false"
+  workspace:
+    description: "Pass `--workspace` to `maraca shake` and `maraca audit`"
+    required: false
+    default: "false"
+
+runs:
+  using: "composite"
+  steps:
+    - name: Cache ~/.maraca toolchains & seed cache
+      if: ${{ inputs.cache == 'true' }}
+      uses: actions/cache@v4
+      with:
+        path: |
+          ~/.maraca/toolchains
+          ~/.maraca/cache
+          ~/.local/bin/maraca
+        key: maraca-${{ runner.os }}-${{ runner.arch }}-${{ inputs.rattle-version }}
+        restore-keys: |
+          maraca-${{ runner.os }}-${{ runner.arch }}-
+
+    - name: Install maraca CLI & Rattle toolchain
+      shell: bash
+      run: |
+        set -euo pipefail
+        mkdir -p "$HOME/.local/bin"
+        echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+        export PATH="$HOME/.local/bin:$PATH"
+
+        if [ ! -x "$HOME/.local/bin/maraca" ]; then
+          if [ "${{ inputs.install-toolchain }}" = "true" ]; then
+            curl -fsSL https://maraca.dev/install.sh | sh
+          else
+            OS="$(uname -s)"
+            ARCH="$(uname -m)"
+            case "$OS-$ARCH" in
+              Linux-x86_64)  BIN="maraca-x86_64-linux" ;;
+              Darwin-arm64)  BIN="maraca-aarch64-darwin" ;;
+              *) echo "Unsupported platform: $OS-$ARCH" >&2; exit 1 ;;
+            esac
+            curl -fsSL "https://maraca.dev/downloads/${BIN}" -o "$HOME/.local/bin/maraca"
+            chmod +x "$HOME/.local/bin/maraca"
+          fi
+        elif [ "${{ inputs.install-toolchain }}" = "true" ]; then
+          if ! maraca toolchain active >/dev/null 2>&1; then
+            maraca toolchain install "${{ inputs.rattle-version }}"
+          fi
+        fi
+
+        maraca --version
+        maraca toolchain active || true
+
+    - name: Run maraca audit
+      if: ${{ inputs.run-audit == 'true' }}
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      run: |
+        set -euo pipefail
+        ARGS=()
+        if [ "${{ inputs.workspace }}" = "true" ]; then ARGS+=(--workspace); fi
+        if [ -n "${{ inputs.audit-level }}" ]; then ARGS+=(--level "${{ inputs.audit-level }}"); fi
+        if [ "${{ inputs.audit-online }}" = "true" ]; then ARGS+=(--online); fi
+        maraca audit "${ARGS[@]}"
+
+    - name: Run maraca shake
+      if: ${{ inputs.run-shake == 'true' }}
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      run: |
+        set -euo pipefail
+        ARGS=(--brief)
+        if [ "${{ inputs.workspace }}" = "true" ]; then ARGS+=(--workspace); fi
+        maraca shake "${ARGS[@]}"

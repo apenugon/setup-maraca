@@ -1,0 +1,27 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  smoke-linux:
+    name: Smoke Test Action (Ubuntu x86_64)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: ./
+        with:
+          cache: true
+
+      - name: Verify new seed + shake + audit
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/ci-smoke && cd /tmp/ci-smoke
+          maraca new hello_ci
+          cd hello_ci
+          maraca shake --brief
+          maraca run
