@@ -1,14 +1,18 @@
 name: "Setup Maraca (Rattle + AnTT)"
-description: "Install maraca + Rattle + AnTT with zero external dependencies, cache toolchains, and optionally run `maraca shake` and `maraca audit`."
+description: "Install maraca + Rattle + AnTT with zero external dependencies, cache toolchains, verify proofs (`maraca shake`/`audit`), and publish via secretless OIDC."
 branding:
   icon: "check-circle"
   color: "green"
 
 inputs:
-  rattle-version:
-    description: "Rattle toolchain version to install (e.g. 0.1.0)"
+  maraca-version:
+    description: "maraca CLI version to install (default: latest, or e.g. v0.1.16)"
     required: false
-    default: "0.1.0"
+    default: "latest"
+  rattle-version:
+    description: "Rattle toolchain version to install (default: latest, or e.g. 0.1.0, 0.1.0-preview.3)"
+    required: false
+    default: "latest"
   install-toolchain:
     description: "Whether to download the prebuilt Rattle + AnTT toolchain (set false if supplying MARACA_RATTLE_DIR)"
     required: false
@@ -30,15 +34,19 @@ inputs:
     required: false
     default: "false"
   audit-level:
-    description: "Optional override for `maraca audit --level` (strict, full_functional, used_functional, proved, permissive)"
+    description: "Optional override for `maraca audit --level` (strict, full_spec, full_functional, used_functional, proved, permissive)"
     required: false
     default: ""
   audit-online:
     description: "Pass `--online` to `maraca audit` to verify lockfile provenance against maraca.dev"
     required: false
     default: "false"
+  run-publish-oidc:
+    description: "Publish to maraca.dev via secretless GitHub Actions OIDC (`maraca publish --oidc`, requires `id-token: write`)"
+    required: false
+    default: "false"
   workspace:
-    description: "Pass `--workspace` to `maraca shake` and `maraca audit`"
+    description: "Pass `--workspace` to `maraca shake`, `maraca audit`, and `maraca publish`"
     required: false
     default: "false"
 
@@ -53,8 +61,9 @@ runs:
           ~/.maraca/toolchains
           ~/.maraca/cache
           ~/.local/bin/maraca
-        key: maraca-${{ runner.os }}-${{ runner.arch }}-${{ inputs.rattle-version }}
+        key: maraca-${{ runner.os }}-${{ runner.arch }}-${{ inputs.maraca-version }}-${{ inputs.rattle-version }}
         restore-keys: |
+          maraca-${{ runner.os }}-${{ runner.arch }}-${{ inputs.maraca-version }}-
           maraca-${{ runner.os }}-${{ runner.arch }}-
 
     - name: Install maraca CLI & Rattle toolchain
@@ -65,21 +74,27 @@ runs:
         echo "$HOME/.local/bin" >> "$GITHUB_PATH"
         export PATH="$HOME/.local/bin:$PATH"
 
-        if [ ! -x "$HOME/.local/bin/maraca" ]; then
-          if [ "${{ inputs.install-toolchain }}" = "true" ]; then
-            curl -fsSL https://maraca.dev/install.sh | sh
-          else
-            OS="$(uname -s)"
-            ARCH="$(uname -m)"
-            case "$OS-$ARCH" in
-              Linux-x86_64)  BIN="maraca-x86_64-linux" ;;
-              Darwin-arm64)  BIN="maraca-aarch64-darwin" ;;
-              *) echo "Unsupported platform: $OS-$ARCH" >&2; exit 1 ;;
-            esac
-            curl -fsSL "https://maraca.dev/downloads/${BIN}" -o "$HOME/.local/bin/maraca"
+        OS="$(uname -s)"
+        ARCH="$(uname -m)"
+        case "$OS-$ARCH" in
+          Linux-x86_64)  BIN="maraca-x86_64-linux" ;;
+          Darwin-arm64)  BIN="maraca-aarch64-darwin" ;;
+          *) echo "Unsupported platform: $OS-$ARCH" >&2; exit 1 ;;
+        esac
+
+        if [ "${{ inputs.maraca-version }}" = "latest" ]; then
+          if [ ! -x "$HOME/.local/bin/maraca" ]; then
+            curl -fsSL "https://github.com/apenugon/maraca/releases/latest/download/${BIN}" -o "$HOME/.local/bin/maraca"
             chmod +x "$HOME/.local/bin/maraca"
           fi
-        elif [ "${{ inputs.install-toolchain }}" = "true" ]; then
+        else
+          TAG="${{ inputs.maraca-version }}"
+          case "$TAG" in v*) ;; *) TAG="v$TAG" ;; esac
+          curl -fsSL "https://github.com/apenugon/maraca/releases/download/${TAG}/${BIN}" -o "$HOME/.local/bin/maraca"
+          chmod +x "$HOME/.local/bin/maraca"
+        fi
+
+        if [ "${{ inputs.install-toolchain }}" = "true" ]; then
           if ! maraca toolchain active >/dev/null 2>&1; then
             maraca toolchain install "${{ inputs.rattle-version }}"
           fi
@@ -109,3 +124,13 @@ runs:
         ARGS=(--brief)
         if [ "${{ inputs.workspace }}" = "true" ]; then ARGS+=(--workspace); fi
         maraca shake "${ARGS[@]}"
+
+    - name: Publish via secretless OIDC
+      if: ${{ inputs.run-publish-oidc == 'true' }}
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      run: |
+        set -euo pipefail
+        ARGS=(--oidc)
+        if [ "${{ inputs.workspace }}" = "true" ]; then ARGS+=(--workspace); fi
+        maraca publish "${ARGS[@]}"
